@@ -1,0 +1,350 @@
+import { useState, useEffect, useRef } from "react";
+
+const USERS = [{ username: "demo", password: "password123", name: "Alex Rivera" }];
+
+const INITIAL_TASKS = [
+  { id: 1, title: "Design system architecture", description: "Plan the overall structure and tech stack", status: "done", priority: "high", created: "2026-05-10", due: "2026-05-14" },
+  { id: 2, title: "Set up authentication", description: "Implement JWT login and protected routes", status: "in-progress", priority: "high", created: "2026-05-12", due: "2026-05-20" },
+  { id: 3, title: "Build REST API endpoints", description: "CRUD endpoints for tasks with validation", status: "todo", priority: "medium", created: "2026-05-13", due: "2026-05-22" },
+  { id: 4, title: "WebSocket integration", description: "Real-time task update notifications", status: "todo", priority: "low", created: "2026-05-14", due: "2026-05-28" },
+  { id: 5, title: "Responsive UI polish", description: "Ensure mobile and desktop parity", status: "in-progress", priority: "medium", created: "2026-05-15", due: "2026-05-25" },
+];
+
+const PRIORITY_META = {
+  high: { label: "High", color: "#ff4757", bg: "#ff475715" },
+  medium: { label: "Medium", color: "#ffa502", bg: "#ffa50215" },
+  low: { label: "Low", color: "#2ed573", bg: "#2ed57315" },
+};
+
+const STATUS_META = {
+  todo: { label: "To Do", color: "#8892b0" },
+  "in-progress": { label: "In Progress", color: "#64ffda" },
+  done: { label: "Done", color: "#2ed573" },
+};
+
+function useLocalTasks() {
+  const [tasks, setTasks] = useState(INITIAL_TASKS);
+  const nextId = useRef(6);
+  const add = (t) => { setTasks(p => [...p, { ...t, id: nextId.current++ }]); };
+  const update = (id, patch) => setTasks(p => p.map(t => t.id === id ? { ...t, ...patch } : t));
+  const remove = (id) => setTasks(p => p.filter(t => t.id !== id));
+  return { tasks, add, update, remove };
+}
+
+export default function App() {
+  const [authed, setAuthed] = useState(false);
+  const [user, setUser] = useState(null);
+  const [loginForm, setLoginForm] = useState({ username: "", password: "" });
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+
+  const { tasks, add, update, remove } = useLocalTasks();
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [modal, setModal] = useState(null); // null | {mode:'create'} | {mode:'edit',task}
+  const [form, setForm] = useState({ title: "", description: "", status: "todo", priority: "medium", due: "" });
+  const [formError, setFormError] = useState("");
+  const [toast, setToast] = useState(null);
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const showToast = (msg, type = "success") => {
+    setToast({ msg, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    setLoginLoading(true);
+    setLoginError("");
+    setTimeout(() => {
+      const found = USERS.find(u => u.username === loginForm.username && u.password === loginForm.password);
+      if (found) { setUser(found); setAuthed(true); }
+      else setLoginError("Invalid credentials. Try demo / password123");
+      setLoginLoading(false);
+    }, 800);
+  };
+
+  const openCreate = () => {
+    setForm({ title: "", description: "", status: "todo", priority: "medium", due: "" });
+    setFormError("");
+    setModal({ mode: "create" });
+  };
+  const openEdit = (task) => {
+    setForm({ title: task.title, description: task.description, status: task.status, priority: task.priority, due: task.due });
+    setFormError("");
+    setModal({ mode: "edit", task });
+  };
+  const handleSubmit = () => {
+    if (!form.title.trim()) { setFormError("Title is required."); return; }
+    if (modal.mode === "create") {
+      add({ ...form, created: new Date().toISOString().slice(0, 10) });
+      showToast("Task created!");
+    } else {
+      update(modal.task.id, form);
+      showToast("Task updated!");
+    }
+    setModal(null);
+  };
+  const handleDelete = (id) => {
+    remove(id);
+    setDeleteConfirm(null);
+    showToast("Task deleted.", "info");
+  };
+  const cycleStatus = (task) => {
+    const order = ["todo", "in-progress", "done"];
+    const next = order[(order.indexOf(task.status) + 1) % order.length];
+    update(task.id, { status: next });
+    showToast(`Moved to "${STATUS_META[next].label}"`);
+  };
+
+  const filtered = tasks.filter(t => {
+    if (filter !== "all" && t.status !== filter) return false;
+    if (search && !t.title.toLowerCase().includes(search.toLowerCase()) && !t.description.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  const counts = { all: tasks.length, todo: tasks.filter(t => t.status === "todo").length, "in-progress": tasks.filter(t => t.status === "in-progress").length, done: tasks.filter(t => t.status === "done").length };
+
+  if (!authed) return <LoginPage form={loginForm} setForm={setLoginForm} onSubmit={handleLogin} error={loginError} loading={loginLoading} />;
+
+  return (
+    <div style={styles.shell}>
+      <style>{css}</style>
+
+      {/* Sidebar */}
+      <aside style={{ ...styles.sidebar, transform: sidebarOpen ? "translateX(0)" : "translateX(-100%)" }}>
+        <div style={styles.logo}>
+          <span style={styles.logoIcon}>⬡</span>
+          <span style={styles.logoText}>TaskFlow</span>
+        </div>
+        <nav style={styles.nav}>
+          {["all", "todo", "in-progress", "done"].map(f => (
+            <button key={f} onClick={() => setFilter(f)} style={{ ...styles.navBtn, ...(filter === f ? styles.navBtnActive : {}) }}>
+              <span style={styles.navDot(f)} />
+              <span style={{ textTransform: "capitalize" }}>{f === "all" ? "All Tasks" : f === "in-progress" ? "In Progress" : f.charAt(0).toUpperCase() + f.slice(1)}</span>
+              <span style={styles.badge}>{counts[f]}</span>
+            </button>
+          ))}
+        </nav>
+        <div style={styles.sidebarFooter}>
+          <div style={styles.avatar}>{user.name[0]}</div>
+          <div>
+            <div style={{ color: "#ccd6f6", fontSize: 13, fontWeight: 600 }}>{user.name}</div>
+            <div style={{ color: "#8892b0", fontSize: 11 }}>@{user.username}</div>
+          </div>
+          <button onClick={() => setAuthed(false)} style={styles.logoutBtn} title="Logout">↩</button>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <main style={styles.main}>
+        <header style={styles.header}>
+          <button onClick={() => setSidebarOpen(p => !p)} style={styles.menuBtn}>☰</button>
+          <div style={styles.searchWrap}>
+            <span style={styles.searchIcon}>⌕</span>
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search tasks…" style={styles.searchInput} />
+          </div>
+          <button onClick={openCreate} style={styles.createBtn} className="create-btn">
+            + New Task
+          </button>
+        </header>
+
+        <div style={styles.content}>
+          <div style={styles.pageTitle}>
+            <h1 style={styles.h1}>{filter === "all" ? "All Tasks" : filter === "in-progress" ? "In Progress" : filter.charAt(0).toUpperCase() + filter.slice(1)}</h1>
+            <span style={styles.subtitle}>{filtered.length} task{filtered.length !== 1 ? "s" : ""}</span>
+          </div>
+
+          {filtered.length === 0 ? (
+            <div style={styles.empty}>
+              <div style={styles.emptyIcon}>◎</div>
+              <div style={{ color: "#8892b0" }}>No tasks found</div>
+            </div>
+          ) : (
+            <div style={styles.grid}>
+              {filtered.map(task => (
+                <TaskCard key={task.id} task={task} onEdit={openEdit} onDelete={id => setDeleteConfirm(id)} onCycle={cycleStatus} />
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Modal */}
+      {modal && (
+        <div style={styles.overlay} onClick={() => setModal(null)}>
+          <div style={styles.modal} onClick={e => e.stopPropagation()}>
+            <h2 style={styles.modalTitle}>{modal.mode === "create" ? "New Task" : "Edit Task"}</h2>
+            <label style={styles.label}>Title *</label>
+            <input value={form.title} onChange={e => setForm(p => ({ ...p, title: e.target.value }))} style={styles.input} placeholder="Task title" />
+            <label style={styles.label}>Description</label>
+            <textarea value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))} style={{ ...styles.input, height: 80, resize: "vertical" }} placeholder="Optional description" />
+            <div style={{ display: "flex", gap: 12 }}>
+              <div style={{ flex: 1 }}>
+                <label style={styles.label}>Status</label>
+                <select value={form.status} onChange={e => setForm(p => ({ ...p, status: e.target.value }))} style={styles.input}>
+                  <option value="todo">To Do</option>
+                  <option value="in-progress">In Progress</option>
+                  <option value="done">Done</option>
+                </select>
+              </div>
+              <div style={{ flex: 1 }}>
+                <label style={styles.label}>Priority</label>
+                <select value={form.priority} onChange={e => setForm(p => ({ ...p, priority: e.target.value }))} style={styles.input}>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+            </div>
+            <label style={styles.label}>Due Date</label>
+            <input type="date" value={form.due} onChange={e => setForm(p => ({ ...p, due: e.target.value }))} style={styles.input} />
+            {formError && <div style={{ color: "#ff4757", fontSize: 12, marginTop: 4 }}>{formError}</div>}
+            <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+              <button onClick={() => setModal(null)} style={styles.cancelBtn}>Cancel</button>
+              <button onClick={handleSubmit} style={styles.submitBtn}>{modal.mode === "create" ? "Create Task" : "Save Changes"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete confirm */}
+      {deleteConfirm && (
+        <div style={styles.overlay} onClick={() => setDeleteConfirm(null)}>
+          <div style={{ ...styles.modal, maxWidth: 360 }} onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 32, textAlign: "center", marginBottom: 12 }}>⚠️</div>
+            <h2 style={{ ...styles.modalTitle, textAlign: "center" }}>Delete Task?</h2>
+            <p style={{ color: "#8892b0", textAlign: "center", fontSize: 14 }}>This action cannot be undone.</p>
+            <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
+              <button onClick={() => setDeleteConfirm(null)} style={styles.cancelBtn}>Cancel</button>
+              <button onClick={() => handleDelete(deleteConfirm)} style={{ ...styles.submitBtn, background: "#ff4757" }}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div style={{ ...styles.toast, background: toast.type === "info" ? "#303952" : "#64ffda", color: toast.type === "info" ? "#ccd6f6" : "#0a192f" }}>
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TaskCard({ task, onEdit, onDelete, onCycle }) {
+  const p = PRIORITY_META[task.priority];
+  const s = STATUS_META[task.status];
+  const isOverdue = task.due && task.status !== "done" && new Date(task.due) < new Date();
+
+  return (
+    <div style={styles.card} className="task-card">
+      <div style={styles.cardTop}>
+        <span style={{ ...styles.priorityTag, color: p.color, background: p.bg }}>{p.label}</span>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button onClick={() => onEdit(task)} style={styles.iconBtn} title="Edit">✎</button>
+          <button onClick={() => onDelete(task.id)} style={{ ...styles.iconBtn, color: "#ff4757" }} title="Delete">✕</button>
+        </div>
+      </div>
+      <h3 style={{ ...styles.cardTitle, textDecoration: task.status === "done" ? "line-through" : "none", opacity: task.status === "done" ? 0.5 : 1 }}>{task.title}</h3>
+      {task.description && <p style={styles.cardDesc}>{task.description}</p>}
+      <div style={styles.cardFooter}>
+        <button onClick={() => onCycle(task)} style={{ ...styles.statusBtn, color: s.color, border: `1px solid ${s.color}33` }}>
+          {s.label}
+        </button>
+        <div style={{ textAlign: "right" }}>
+          {task.due && <div style={{ fontSize: 11, color: isOverdue ? "#ff4757" : "#8892b0" }}>{isOverdue ? "⚠ " : ""}Due {task.due}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LoginPage({ form, setForm, onSubmit, error, loading }) {
+  return (
+    <div style={styles.loginPage}>
+      <style>{css}</style>
+      <div style={styles.loginBox}>
+        <div style={styles.loginLogo}>
+          <span style={styles.logoIcon}>⬡</span>
+          <span style={{ ...styles.logoText, fontSize: 28 }}>TaskFlow</span>
+        </div>
+        <p style={{ color: "#8892b0", textAlign: "center", marginBottom: 28, fontSize: 14 }}>Sign in to manage your tasks</p>
+        <form onSubmit={onSubmit}>
+          <label style={styles.label}>Username</label>
+          <input value={form.username} onChange={e => setForm(p => ({ ...p, username: e.target.value }))} style={styles.input} placeholder="demo" autoComplete="username" />
+          <label style={{ ...styles.label, marginTop: 14 }}>Password</label>
+          <input type="password" value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} style={styles.input} placeholder="••••••••" autoComplete="current-password" />
+          {error && <div style={{ color: "#ff4757", fontSize: 12, marginTop: 8 }}>{error}</div>}
+          <button type="submit" style={{ ...styles.submitBtn, width: "100%", marginTop: 22, justifyContent: "center" }} disabled={loading}>
+            {loading ? "Signing in…" : "Sign In →"}
+          </button>
+        </form>
+        <div style={{ color: "#8892b0", fontSize: 12, textAlign: "center", marginTop: 18 }}>Hint: demo / password123</div>
+      </div>
+    </div>
+  );
+}
+
+const styles = {
+  shell: { display: "flex", minHeight: "100vh", background: "#0a192f", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", color: "#ccd6f6", position: "relative", overflow: "hidden" },
+  sidebar: { width: 240, background: "#0d2137", borderRight: "1px solid #1a3555", display: "flex", flexDirection: "column", padding: "24px 0", flexShrink: 0, transition: "transform 0.3s ease", position: "relative", zIndex: 10 },
+  logo: { display: "flex", alignItems: "center", gap: 10, padding: "0 20px 28px" },
+  logoIcon: { fontSize: 24, color: "#64ffda" },
+  logoText: { fontSize: 20, fontWeight: 700, color: "#ccd6f6", letterSpacing: "-0.5px" },
+  nav: { display: "flex", flexDirection: "column", gap: 4, padding: "0 10px", flex: 1 },
+  navBtn: { display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 8, border: "none", background: "transparent", color: "#8892b0", cursor: "pointer", fontSize: 13, fontWeight: 500, transition: "all 0.2s", textAlign: "left" },
+  navBtnActive: { background: "#1a3555", color: "#64ffda" },
+  navDot: (f) => ({ width: 7, height: 7, borderRadius: "50%", background: f === "all" ? "#64ffda" : f === "todo" ? "#8892b0" : f === "in-progress" ? "#64ffda" : "#2ed573", flexShrink: 0 }),
+  badge: { marginLeft: "auto", background: "#1a3555", borderRadius: 20, padding: "1px 8px", fontSize: 11, color: "#64ffda" },
+  sidebarFooter: { display: "flex", alignItems: "center", gap: 10, padding: "20px 16px 0", borderTop: "1px solid #1a3555", marginTop: 16 },
+  avatar: { width: 32, height: 32, borderRadius: "50%", background: "linear-gradient(135deg, #64ffda, #0a192f)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 13, color: "#0a192f", flexShrink: 0 },
+  logoutBtn: { marginLeft: "auto", background: "transparent", border: "none", color: "#8892b0", cursor: "pointer", fontSize: 18, padding: 4 },
+  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0 },
+  header: { display: "flex", alignItems: "center", gap: 14, padding: "18px 28px", borderBottom: "1px solid #1a3555", background: "#0a192f", position: "sticky", top: 0, zIndex: 5 },
+  menuBtn: { background: "transparent", border: "none", color: "#8892b0", fontSize: 20, cursor: "pointer", padding: 4 },
+  searchWrap: { flex: 1, position: "relative", maxWidth: 400 },
+  searchIcon: { position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#8892b0", fontSize: 18, pointerEvents: "none" },
+  searchInput: { width: "100%", background: "#0d2137", border: "1px solid #1a3555", borderRadius: 8, padding: "9px 12px 9px 36px", color: "#ccd6f6", fontSize: 13, outline: "none", boxSizing: "border-box" },
+  createBtn: { background: "linear-gradient(135deg, #64ffda, #00b4d8)", color: "#0a192f", border: "none", borderRadius: 8, padding: "9px 18px", fontWeight: 700, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" },
+  content: { padding: "28px 28px", flex: 1 },
+  pageTitle: { display: "flex", alignItems: "baseline", gap: 12, marginBottom: 24 },
+  h1: { margin: 0, fontSize: 22, fontWeight: 700, color: "#e6f1ff" },
+  subtitle: { color: "#8892b0", fontSize: 13 },
+  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))", gap: 16 },
+  card: { background: "#0d2137", border: "1px solid #1a3555", borderRadius: 12, padding: "18px", display: "flex", flexDirection: "column", gap: 10, transition: "all 0.2s", cursor: "default" },
+  cardTop: { display: "flex", justifyContent: "space-between", alignItems: "center" },
+  priorityTag: { fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 20, letterSpacing: "0.5px", textTransform: "uppercase" },
+  iconBtn: { background: "transparent", border: "none", color: "#8892b0", cursor: "pointer", fontSize: 15, padding: "2px 5px", borderRadius: 4, transition: "color 0.2s" },
+  cardTitle: { margin: 0, fontSize: 15, fontWeight: 600, color: "#e6f1ff", lineHeight: 1.4 },
+  cardDesc: { margin: 0, fontSize: 12, color: "#8892b0", lineHeight: 1.6 },
+  cardFooter: { display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginTop: 4 },
+  statusBtn: { fontSize: 11, fontWeight: 600, padding: "4px 12px", borderRadius: 20, background: "transparent", cursor: "pointer", transition: "all 0.2s", letterSpacing: "0.3px" },
+  empty: { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, padding: "80px 0", color: "#8892b0" },
+  emptyIcon: { fontSize: 48, color: "#1a3555" },
+  overlay: { position: "fixed", inset: 0, background: "#00000088", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, backdropFilter: "blur(4px)" },
+  modal: { background: "#0d2137", border: "1px solid #1a3555", borderRadius: 16, padding: 28, width: "90%", maxWidth: 480, display: "flex", flexDirection: "column", gap: 6 },
+  modalTitle: { margin: "0 0 12px", fontSize: 18, fontWeight: 700, color: "#e6f1ff" },
+  label: { fontSize: 12, fontWeight: 600, color: "#8892b0", letterSpacing: "0.5px", textTransform: "uppercase", marginBottom: 6, display: "block" },
+  input: { width: "100%", background: "#0a192f", border: "1px solid #1a3555", borderRadius: 8, padding: "10px 12px", color: "#ccd6f6", fontSize: 13, outline: "none", boxSizing: "border-box", fontFamily: "inherit" },
+  cancelBtn: { flex: 1, background: "transparent", border: "1px solid #1a3555", borderRadius: 8, padding: "10px", color: "#8892b0", cursor: "pointer", fontSize: 13, fontWeight: 600 },
+  submitBtn: { flex: 1, background: "linear-gradient(135deg, #64ffda, #00b4d8)", border: "none", borderRadius: 8, padding: "10px", color: "#0a192f", cursor: "pointer", fontSize: 13, fontWeight: 700 },
+  toast: { position: "fixed", bottom: 28, right: 28, borderRadius: 10, padding: "12px 22px", fontSize: 13, fontWeight: 600, zIndex: 999, boxShadow: "0 8px 32px #00000055", animation: "slideUp 0.3s ease" },
+  loginPage: { minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "radial-gradient(ellipse at 60% 40%, #0d2137 0%, #0a192f 70%)" },
+  loginBox: { background: "#0d2137", border: "1px solid #1a3555", borderRadius: 20, padding: "36px 32px", width: "90%", maxWidth: 380 },
+  loginLogo: { display: "flex", alignItems: "center", justifyContent: "center", gap: 10, marginBottom: 8 },
+};
+
+const css = `
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .task-card:hover { border-color: #64ffda44; transform: translateY(-2px); box-shadow: 0 8px 32px #64ffda0a; }
+  .create-btn:hover { opacity: 0.85; }
+  input:focus, textarea:focus, select:focus { border-color: #64ffda55 !important; }
+  select option { background: #0d2137; }
+  @keyframes slideUp { from { opacity:0; transform: translateY(20px); } to { opacity:1; transform: translateY(0); } }
+  ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #0a192f; } ::-webkit-scrollbar-thumb { background: #1a3555; border-radius: 3px; }
+`;
